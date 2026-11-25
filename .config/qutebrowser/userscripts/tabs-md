@@ -1,9 +1,0 @@
-#!/usr/bin/python3
-# Copy every tab of this window as a Markdown list ("- [title](url)") for Obsidian.
-import sys, os, subprocess
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from _tabs import tabs, fifo
-ts = [t for t in tabs() if t[1].startswith("http")]
-md = "\n".join(f"- [{(title or url).replace('[', '(').replace(']', ')')}]({url})" for _, url, title in ts)
-subprocess.run(["wl-copy"], input=md.encode())
-fifo(f"message-info 'Copied {len(ts)} tabs as Markdown'")
