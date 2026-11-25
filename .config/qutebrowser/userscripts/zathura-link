@@ -1,0 +1,8 @@
+#!/bin/sh
+# Open a hinted PDF link in zathura (key ,z). The file is kept in ~/downloads, where move-lit files it.
+url=$QUTE_URL
+name=$(basename "${url%%\?*}"); case $name in *.pdf) ;; *) name="$name.pdf" ;; esac
+out="$HOME/downloads/$name"
+echo "message-info 'Downloading $name …'" > "$QUTE_FIFO"
+curl -fsSL -A "Mozilla/5.0" -o "$out" "$url" || { echo "message-error 'Download failed: $url'" > "$QUTE_FIFO"; exit 1; }
+setsid -f zathura "$out" >/dev/null 2>&1

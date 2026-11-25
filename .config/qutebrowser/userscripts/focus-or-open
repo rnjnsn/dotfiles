@@ -1,0 +1,13 @@
+#!/usr/bin/python3
+# focus-or-open URL: jump to the first tab whose URL starts with URL, else open URL in a new tab.
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from _tabs import tabs, fifo
+want = sys.argv[1]
+norm = lambda u: u.split("://", 1)[-1].removeprefix("www.")
+for i, url, _ in tabs():
+    if norm(url).startswith(norm(want)):
+        fifo(f"tab-focus {i}")
+        break
+else:
+    fifo(f"open -t {want}")
