@@ -16,7 +16,7 @@ history = 10000
 multiplier = 3
 
 [font]
-size = 22
+size = 18
 builtin_box_drawing = true
 [font.normal]
 family = "UbuntuMono Nerd Font Mono"
