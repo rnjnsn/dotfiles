@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# claude — Claude Code, always behind ai-wall (private notes, mail, keys hidden).
+# The real binary is ~/.local/bin/claude (managed by Claude Code's updater).
+# Without the wall, deliberately: claude-unwalled. Docs: ~/notes/00_inbox/ai-wall-setup.md
+[ -n "${AI_WALL:-}" ] && exec "$HOME/.local/bin/claude" "$@"   # already walled
+exec ai-wall "$HOME/.local/bin/claude" "$@"

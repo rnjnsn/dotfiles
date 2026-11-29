@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# qq — ask the AI (see `ai --help`). Mischa van den Burg's `??`, renamed for zsh.
+exec ai "$@"

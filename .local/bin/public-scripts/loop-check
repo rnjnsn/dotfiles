@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# loop-check — objective check after an unattended run (Karpathy: "if you can't evaluate,
+# you can't automate it"). Fails loudly (notification + exit 1) if the expected output
+# file is missing, too small, or lacks a required pattern.
+#   loop-check NAME FILE [MIN_BYTES] [PATTERN] [MIN_MATCHES]
+#   FILE may contain {week} (2026-W48) and {today} (2026-11-29).
+# Used as ExecStartPost= in systemd units. Docs: ~/notes/00_inbox/ai-wall-setup.md
+set -uo pipefail
+name=$1 file=${2//\{week\}/$(date +%G-W%V)}; file=${file//\{today\}/$(date +%F)}
+min=${3:-200} pat=${4:-} minm=${5:-1}
+fail() { notify-send -u critical -a "$name" "$name: check failed" "$*" 2>/dev/null; echo "loop-check $name: FAIL: $*" >&2; exit 1; }
+[ -f "$file" ] || fail "no output file $file"
+sz=$(stat -c %s "$file"); [ "$sz" -ge "$min" ] || fail "$file is only $sz bytes (min $min)"
+if [ -n "$pat" ]; then
+  n=$(grep -cE "$pat" "$file" || true); [ "$n" -ge "$minm" ] || fail "$file has $n matches of /$pat/ (min $minm)"
+fi
+echo "loop-check $name: OK ($file, $sz bytes)"

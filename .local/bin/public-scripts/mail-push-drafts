@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# mail-push-drafts — move draft mails an AI wrote into Proton Drafts. You run it; the AI can't.
+#
+# Behind ai-wall Claude can't touch ~/Mail. It writes raw RFC822 drafts
+# to ~/.local/share/mail-outbox/*.eml instead. This script (outside the wall):
+#   1. shows each draft's From / To / Subject and asks once for all
+#   2. if a draft has "X-Replaces-Message-ID: <id>", deletes that old draft from Drafts
+#   3. moves the drafts to ~/Mail/proton/Drafts/cur/ with flags D,S
+#   4. runs `mail-sync proton` (uploads to Proton) and `notmuch new`
+# Nothing is ever sent: you send from neomutt (gO = Outreach folder).
+#   mail-push-drafts [-y]      -y: don't ask
+# Docs: ~/notes/00_inbox/ai-wall-setup.md
+set -euo pipefail
+
+OUT="$HOME/.local/share/mail-outbox"
+DRAFTS="$HOME/Mail/proton/Drafts/cur"
+mkdir -p "$OUT" "$OUT/pushed"
+
+shopt -s nullglob
+files=("$OUT"/*.eml)
+[ ${#files[@]} -gt 0 ] || { echo "No drafts in $OUT."; exit 0; }
+
+hdr() { sed -n '/^$/q; s/^'"$1"': *//Ip' "$2" | head -1; }
+echo "Drafts to push into Proton Drafts:"
+for f in "${files[@]}"; do
+  printf '  %-28s → %-34s %s%s\n' "$(hdr From "$f" | cut -c1-28)" "$(hdr To "$f" | cut -c1-34)" "$(hdr Subject "$f")" \
+    "$([ -n "$(hdr X-Replaces-Message-ID "$f")" ] && echo '  (replaces an old draft)')"
+done
+if [ "${1:-}" != -y ]; then
+  read -r -p "Push ${#files[@]} draft(s)? [y/N] " a
+  [[ "$a" =~ ^[yYjJ]$ ]] || { echo "Nothing pushed."; exit 0; }
+fi
+
+for f in "${files[@]}"; do
+  old=$(hdr X-Replaces-Message-ID "$f" | tr -d '<> ')
+  if [ -n "$old" ]; then
+    while IFS= read -r p; do
+      case "$p" in "$HOME/Mail/proton/Drafts/"*) rm -f -- "$p"; echo "removed old draft $(basename "$p")" ;; esac
+    done < <(notmuch search --output=files "id:$old" 2>/dev/null)
+  fi
+  name="$(date +%s).$$_$RANDOM.$(hostname -s):2,DS"
+  sed '/^X-Replaces-Message-ID:/Id' "$f" > "$DRAFTS/$name"
+  mv -- "$f" "$OUT/pushed/"
+  echo "pushed $(hdr Subject "$DRAFTS/$name")"
+done
+
+mail-sync proton
+notmuch new >/dev/null
+echo "Done. Check them in neomutt (gO) and send from there."

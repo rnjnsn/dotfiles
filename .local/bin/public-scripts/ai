@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# ai — ask an AI from the shell, as a Unix filter, with a switchable backend.
+#
+#   ai question words                 ask (continues one ongoing session per backend)
+#   cmd | ai question words           the piped text is the data the question is about
+#   cmd | ai                          the piped text is the question
+#   ai                                open the backend's interactive session
+#   qq ...                            same as ai (alias)
+#
+# Options (before the question):
+#   -l, --local        use the local model (Ollama): nothing leaves the laptop
+#   -b, --backend B    claude | vibe | ollama        (default: $AI_BACKEND, else claude)
+#   -m, --model M      model for the backend          (ollama default: $AI_LOCAL_MODEL, else qwen3:14b)
+#   -n, --new          start a fresh session instead of continuing
+#
+# Privacy: claude runs behind ai-wall. Anything from ~/notes/60_life/self (an argument,
+# a redirected file, or a pipeline that reads it) is refused for cloud backends; it
+# goes nowhere unless you add -l yourself.
+# Output is stripped of escape sequences, so a model can never drive your terminal.
+# Ideas: rwxrob's `ask` (filter, one session, sanitizing) and Mischa van den Burg's `??`.
+# Docs: ~/notes/00_inbox/ai-tools-setup.md
+set -uo pipefail
+
+backend=${AI_BACKEND:-claude}
+model=""
+fresh=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -l|--local) backend=ollama; shift ;;
+    -b|--backend) backend=${2:?}; shift 2 ;;
+    -m|--model) model=${2:?}; shift 2 ;;
+    -n|--new) fresh=1; shift ;;
+    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+[ "$backend" = local ] && backend=ollama
+
+PRIVATE="$HOME/notes/60_life/self"
+
+# --- privacy guard: never send self to a cloud backend -------------------------
+touches_private() {
+  local a
+  for a in "$@"; do case "$(realpath -m -- "${a/#\~/$HOME}" 2>/dev/null)" in "$PRIVATE"|"$PRIVATE"/*) return 0 ;; esac; done
+  case "$(readlink -f /proc/$$/fd/0 2>/dev/null)" in "$PRIVATE"/*) return 0 ;; esac
+  # other commands in this pipeline (same process group) that read self
+  local pg; pg=$(ps -o pgid= -p $$ | tr -d ' ')
+  ps -o pgid=,args= -e 2>/dev/null | awk -v g="$pg" '$1==g && $2 !~ /(^|\/)(ba|z)?sh$/' \
+    | grep -qE -e '60_life/sel[f]' -e '/self/journa[l]' && return 0   # [f]: don't match this grep
+  return 1
+}
+if [ "$backend" != ollama ] && touches_private "$@"; then
+  echo "ai: refusing: input comes from 60_life/self, which never goes to a cloud model. Use -l for the local model." >&2
+  exit 3
+fi
+
+# --- input ----------------------------------------------------------------------
+prompt=""
+if [ $# -gt 0 ]; then
+  prompt="$*"
+  if [ ! -t 0 ] && { [ -p /dev/stdin ] || [ -f /dev/stdin ]; }; then
+    data=$(cat)
+    [ -n "$data" ] && prompt="$prompt
+
+$data"
+  fi
+elif [ ! -t 0 ]; then
+  prompt=$(cat)
+fi
+
+# Content check (pipes can't be traced reliably): notes from self carry type: daily
+# (journal) or type: personal in their front matter; private: true marks anything else.
+if [ "$backend" != ollama ] && printf '%s\n' "$prompt" | grep -qE '^(type: *"?(daily|personal)"?|private: *true) *$'; then
+  echo "ai: refusing: the input is a private note (type: daily/personal or private: true). Use -l for the local model." >&2
+  exit 3
+fi
+
+# Strip OSC/CSI/other escapes and control characters except newline and tab.
+sanitize() {
+  perl -pe 'BEGIN { $| = 1 }
+    s/\e\][^\a\e]*(?:\a|\e\\)//g;
+    s/\e\[[0-9;?]*[ -\/]*[@-~]//g;
+    s/\e[@-Z\\-_]//g;
+    tr/\x00-\x08\x0B-\x1F\x7F//d'
+}
+show() {   # markdown colouring for a person at a terminal, plain text for pipes
+  if [ -t 1 ] && command -v bat >/dev/null; then sanitize | bat -l md -p --paging=never; else sanitize; fi
+}
+
+# One ongoing session per backend lives in its own folder (sessions are per folder).
+home="${XDG_DATA_HOME:-$HOME/.local/share}/ai/$backend"
+mkdir -p "$home" && cd "$home" || exit 1
+[ -f AGENTS.md ] || ln -sf "${XDG_DATA_HOME:-$HOME/.local/share}/ai/AGENTS.md" AGENTS.md 2>/dev/null
+
+case "$backend" in
+  claude)
+    cont=(--continue); [ "$fresh" = 1 ] && cont=()
+    [ -f .started ] || cont=()
+    if [ -z "$prompt" ]; then touch .started; exec claude "${cont[@]}" ${model:+--model "$model"}; fi
+    touch .started
+    printf '%s' "$prompt" | claude -p "${cont[@]}" ${model:+--model "$model"} --tools "" 2>/dev/null | show
+    ;;
+  vibe)
+    cont=(--continue); [ "$fresh" = 1 ] && cont=()
+    [ -f .started ] || cont=()
+    if [ -z "$prompt" ]; then touch .started; exec vibe "${cont[@]}"; fi
+    touch .started
+    vibe "${cont[@]}" -p "$prompt" 2>/dev/null | show
+    ;;
+  ollama)
+    model=${model:-${AI_LOCAL_MODEL:-qwen3:14b}}
+    if [ -z "$prompt" ]; then exec ollama run "$model"; fi
+    printf '%s' "$prompt" | ollama run --think=false --hidethinking --nowordwrap "$model" 2>/dev/null | show
+    ;;
+  *) echo "ai: unknown backend '$backend' (claude, vibe, ollama)" >&2; exit 2 ;;
+esac

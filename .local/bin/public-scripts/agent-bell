@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# agent-bell — ring the terminal bell in the tmux pane an agent runs in, so tmux marks
+# the window with 🔔 (rwxrob's tmux-bell, for any agent). Claude Code calls it from its
+# Notification and Stop hooks (~/.claude/settings.json). Outside tmux it does nothing.
+[ -n "${TMUX_PANE:-}" ] || exit 0
+tty=$(tmux display -p -t "$TMUX_PANE" '#{pane_tty}' 2>/dev/null) || exit 0
+[ -w "$tty" ] && printf '\a' > "$tty"
+exit 0

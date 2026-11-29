@@ -71,3 +71,6 @@ end, { desc = 'Enter writing mode' })
 vim.api.nvim_create_user_command('WriteToggle', function()
   require('writing').toggle()
 end, { desc = 'Toggle writing mode' })
+
+-- AI filter: <leader>aa / <leader>al (lua/aifilter.lua)
+require('aifilter').setup()

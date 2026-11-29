@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# q — search the web in w3m (DuckDuckGo's HTML version). In tmux it opens a new
+# window named after the query; elsewhere it runs in this terminal.
+#   q words to search for          q (no words): DuckDuckGo start page
+# Mischa van den Burg's `?`, renamed for zsh. Copy text: tmux copy mode (prefix [).
+set -euo pipefail
+query="$*"
+url="https://html.duckduckgo.com/html/"
+[ -n "$query" ] && url+="?q=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote_plus(sys.argv[1]))' "$query")"
+if [ -n "${TMUX:-}" ]; then
+  exec tmux new-window -n "${query:-search}" "w3m '$url'"
+else
+  exec w3m "$url"
+fi

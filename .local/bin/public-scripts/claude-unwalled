@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# claude-unwalled — Claude Code WITHOUT ai-wall: it can see private notes, mail and keys.
+# Only for a deliberate exception. Docs: ~/notes/00_inbox/ai-wall-setup.md
+printf '\033[1;31mclaude-unwalled: no wall. Private notes, mail and keys are visible.\033[0m\n' >&2
+exec "$HOME/.local/bin/claude" "$@"

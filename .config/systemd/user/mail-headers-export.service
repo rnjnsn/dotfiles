@@ -1,0 +1,6 @@
+[Unit]
+Description=Export mail headers only (for AI behind ai-wall)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/public-scripts/mail-headers-export

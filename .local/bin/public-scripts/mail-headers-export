@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""mail-headers-export — write mail HEADERS ONLY to a file AI agents may read.
+
+Behind ai-wall, Claude cannot see ~/Mail. This runs outside the wall (systemd timer)
+and writes date, account, folder, tags, from, to, cc, subject and Message-ID of the
+last DAYS days to ~/.cache/mail-headers/headers.tsv. Never bodies, never attachments.
+
+  mail-headers-export [days]     default 90
+Docs: ~/notes/00_inbox/ai-wall-setup.md
+"""
+import json, os, subprocess, sys, tempfile
+
+DAYS = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 90
+OUT = os.path.expanduser("~/.cache/mail-headers/headers.tsv")
+MAIL = os.path.expanduser("~/Mail") + "/"
+
+raw = subprocess.run(["notmuch", "show", "--format=json", "--body=false", "--entire-thread=false",
+                      f"date:{DAYS}d.."], capture_output=True, text=True, check=True).stdout
+
+def walk(x):
+    if isinstance(x, dict):
+        yield x
+    elif isinstance(x, list):
+        for y in x:
+            yield from walk(y)
+
+def clean(s):
+    return " ".join(str(s or "").split())   # one line, no tabs
+
+rows = []
+for m in walk(json.loads(raw or "[]")):
+    if "headers" not in m:
+        continue
+    h = m["headers"]
+    f = (m.get("filename") or [""])[0]
+    rel = f[len(MAIL):] if f.startswith(MAIL) else f
+    parts = rel.split("/")
+    account = parts[0] if parts else ""
+    folder = "/".join(parts[1:-2]) if len(parts) > 3 else ""
+    rows.append((m.get("timestamp", 0), [clean(h.get("Date")), account, folder, ",".join(m.get("tags", [])),
+                 clean(h.get("From")), clean(h.get("To")), clean(h.get("Cc")), clean(h.get("Subject")),
+                 "<" + m.get("id", "") + ">"]))
+
+rows.sort(key=lambda r: r[0], reverse=True)
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+with tempfile.NamedTemporaryFile("w", dir=os.path.dirname(OUT), delete=False) as t:
+    t.write("date\taccount\tfolder\ttags\tfrom\tto\tcc\tsubject\tmessage_id\n")
+    for _, r in rows:
+        t.write("\t".join(r) + "\n")
+os.replace(t.name, OUT)
+print(f"{len(rows)} messages ({DAYS} days) -> {OUT}")

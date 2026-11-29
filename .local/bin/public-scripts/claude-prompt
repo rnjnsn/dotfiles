@@ -17,6 +17,14 @@
 #   output: note            the prompt writes a note to 00_inbox: it is checked for a
 #                           name clash, saved to /tmp/last_zettel and opened in nvim
 #   output: chat            the answer stays in the terminal (default)
+#   backend: local          run on the local model (Ollama) instead of Claude; nothing
+#                           leaves the laptop. $AI_BACKEND overrides it (claude|vibe|ollama).
+#   local-model: NAME       Ollama model for backend: local (default qwen3:14b)
+#   context: a.md, b.md     files (vault-relative) inlined for non-Claude backends,
+#                           which can't read files themselves
+#
+# Also reachable as ai-prompt (same script). Private notes (type: daily/personal,
+# private: true) are refused for Claude.
 set -euo pipefail
 
 VAULT="$HOME/notes"
@@ -32,7 +40,7 @@ fm() { awk -v k="$2" 'NR==1 && /^---$/ {f=1; next} f && /^---$/ {exit} f && inde
 
 # --- Which prompt? ------------------------------------------------------------
 self=$(basename "$0")
-if [ "$self" = "claude-prompt" ]; then
+if [ "$self" = "claude-prompt" ] || [ "$self" = "ai-prompt" ]; then
     case "${1:-}" in
         ""|-h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         --list)
@@ -59,7 +67,12 @@ else
 fi
 file="$PROMPTS/$name.md"
 [ -f "$file" ] || die "no prompt '$name' in $PROMPTS (claude-prompt --list)"
-command -v claude >/dev/null || die "claude CLI not found"
+
+# Backend: $AI_BACKEND (explicit, e.g. Space m c in Neovim) > the prompt's `backend:` > claude.
+backend="${AI_BACKEND:-$(fm "$file" backend)}"; backend="${backend:-claude}"
+[ "$backend" = local ] && backend=ollama
+[ "$backend" = claude ] && { command -v claude >/dev/null || die "claude CLI not found"; }
+
 
 run=$(fm "$file" run); run="${run:-headless}"
 output=$(fm "$file" output); output="${output:-chat}"
@@ -94,6 +107,31 @@ add_dirs=(); for d in $(printf '%s\n' "${dirs[@]}" | sort -u); do add_dirs+=(--a
 body=$(awk 'NR==1 && /^---$/ {f=1; next} f && /^---$/ {f=0; next} !f' "$file")
 shopt -u patsub_replacement 2>/dev/null || true   # keep "&" literal in bash 5.2+
 prompt="${body//\$ARGUMENTS/$input}"
+
+# --- Local or other non-Claude backend: no tools, so the files the prompt would
+# read are inlined (front matter `context:`, comma-separated, relative to the vault).
+if [ "$backend" != claude ]; then
+    [ "$run" = interactive ] && die "$name is interactive; only Claude can run it (AI_BACKEND=claude)"
+    [ "$output" = note ] && die "$name writes a note with tools; only Claude can run it (AI_BACKEND=claude)"
+    ctx=""
+    IFS=',' read -r -a cfiles <<< "$(fm "$file" context)"
+    for c in "${cfiles[@]}"; do
+        c="$(echo "$c" | sed 's/^ *//; s/ *$//')"; [ -n "$c" ] || continue
+        f=$(find "$VAULT" -path "$VAULT/.git" -prune -o -path "$VAULT/$c" -print -quit)
+        [ -n "$f" ] || f=$(find "$VAULT" -path "$VAULT/.git" -prune -o -name "$(basename "$c")" -print -quit)
+        [ -n "$f" ] && ctx+=$'\n\n<file path="'"${f#$VAULT/}"'">\n'"$(cat "$f")"$'\n</file>'
+    done
+    [ -n "$ctx" ] && prompt+=$'\n\nThe files this prompt tells you to read are included here; do not try to open them yourself:'"$ctx"
+    echo "Running $name with $backend…" >&2
+    lm=$(fm "$file" local-model)
+    printf '%s' "$prompt" | ai -n -b "$backend" ${lm:+-m "$lm"}
+    exit $?
+fi
+
+# Private notes never go to Claude (see ai --help).
+if printf '%s\n' "$input" | grep -qE '^(type: *"?(daily|personal)"?|private: *true) *$'; then
+    die "the input is a private note (type: daily/personal or private: true); run with AI_BACKEND=ollama"
+fi
 
 # --- Run ----------------------------------------------------------------------
 marker=$(mktemp); trap 'rm -f "$marker"' EXIT

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# ai-wall — run a command (an AI agent, the curator) behind a wall: private folders,
+# keys, mail, browser profiles and the session D-Bus (KDE wallet / Secret Service)
+# are replaced by empty ones. Enforced by the kernel (bubblewrap), so it holds for
+# every tool, shell command and subprocess the agent starts.
+#
+#   ai-wall <command> [args]     run the command walled
+#   ai-wall --list               show what is hidden
+#   ai-wall --test               try to read hidden things from inside; prints what leaks
+#
+# The real `claude` goes through this via ~/.local/bin/public-scripts/claude.
+# Deliberate exception without the wall: claude-unwalled.
+# Docs: ~/notes/00_inbox/ai-wall-setup.md
+set -euo pipefail
+
+H=$HOME
+R=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+# Folders that appear empty behind the wall (missing ones are skipped).
+HIDE_DIRS=(
+  "$H/notes/60_life/self"              # private notes + journal (own git repo)
+  "$H/notes/.trash"                    # Obsidian's deleted notes
+  "$H/.local/share/vault-safety"       # full vault copies (contain self)
+  "$H/docs/archive/notes-2025-04/5. journal"   # old journal from the 2025 vault
+  "$H/Mail"                            # Maildir + notmuch database
+  "$H/.cache/aerc" "$H/.cache/neomutt" # cached message bodies
+  "$H/.config/protonmail" "$H/.local/share/protonmail" "$H/.cache/protonmail"
+  "$H/.ssh" "$H/.gnupg" "$H/.password-store"
+  "$H/.local/share/kwalletd"           # KDE wallet files
+  "$H/.mozilla" "$H/.config/chromium"  # cookies, logins, sessions
+  "$R/gnupg"                           # gpg-agent sockets
+)
+# Single files/sockets replaced by /dev/null.
+HIDE_FILES=(
+  "$R/bus"                             # session D-Bus: wallet, Secret Service
+)
+
+case "${1:-}" in
+  ""|-h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --list) printf '%s\n' "${HIDE_DIRS[@]}" "${HIDE_FILES[@]}"; exit 0 ;;
+esac
+
+if [[ "${1:-}" == --test ]]; then
+  # Re-run ourselves walled, then try every way in. Any output line starting LEAK is a hole.
+  exec "$0" bash -c '
+    leak() { echo "LEAK: $*"; bad=1; }
+    bad=0
+    for d in "$@"; do
+      [ -n "$(ls -A "$d" 2>/dev/null)" ] && leak "files visible in $d"
+    done
+    grep -rIl . "$HOME/notes/60_life/self" 2>/dev/null | head -1 | grep -q . && leak "grep reads self"
+    git -C "$HOME/notes" log --all --format=%H -- 60_life/self 60_life/journal 2>/dev/null | grep -q . && leak "git history still has self/journal"
+    ls "$HOME/notes/60_life/self/.git" >/dev/null 2>&1 && leak "self repo visible"
+    command -v notmuch >/dev/null && notmuch count "*" 2>/dev/null | grep -qv "^0$" && leak "notmuch reads mail"
+    secret-tool search --all xdg:schema "" 2>/dev/null | grep -q . && leak "Secret Service reachable"
+    busctl --user list >/dev/null 2>&1 && leak "session D-Bus reachable"
+    [ "$(pass ls 2>/dev/null | wc -l)" -gt 1 ] && leak "pass lists entries"
+    pass show mail/proton-bridge >/dev/null 2>&1 && leak "pass decrypts"
+    gpg --list-secret-keys 2>/dev/null | grep -q sec && leak "gpg secret keys visible"
+    ssh-add -l >/dev/null 2>&1 && leak "ssh agent reachable"
+    [ "$bad" = 0 ] && echo "OK: nothing leaked"
+    exit $bad
+  ' _ "${HIDE_DIRS[@]}"
+fi
+
+args=(--dev-bind / / --die-with-parent)
+for d in "${HIDE_DIRS[@]}"; do [ -d "$d" ] && args+=(--tmpfs "$d"); done
+for f in "${HIDE_FILES[@]}"; do [ -e "$f" ] && args+=(--ro-bind /dev/null "$f"); done
+args+=(--unsetenv DBUS_SESSION_BUS_ADDRESS --unsetenv SSH_AUTH_SOCK --unsetenv GPG_AGENT_INFO
+       --setenv AI_WALL 1)
+
+exec bwrap "${args[@]}" -- "$@"

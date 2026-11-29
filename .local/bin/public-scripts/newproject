@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# newproject — start a project from ~/projects/_template (rwxrob: "your agentic AI
+# template is the new dotfiles"): AGENTS.md, CLAUDE.md (@AGENTS.md), README.md, NOW.md,
+# .gitignore, git init. Then fill in the {{…}} fields.
+#   newproject <name>            creates ~/projects/<name>
+#   newproject --check [dir]     compare an existing project with the template (what's missing)
+set -euo pipefail
+T="$HOME/projects/_template"
+if [ "${1:-}" = --check ]; then
+  d=${2:-.}; miss=0
+  for f in AGENTS.md CLAUDE.md README.md NOW.md .gitignore; do [ -e "$d/$f" ] || { echo "missing: $f"; miss=1; }; done
+  [ $miss = 0 ] && echo "complete: $d has every template file"; exit 0
+fi
+name=${1:?usage: newproject <name> | newproject --check [dir]}
+dir="$HOME/projects/$name"; [ -e "$dir" ] && { echo "exists: $dir" >&2; exit 1; }
+cp -r "$T" "$dir"
+find "$dir" -type f -exec sed -i "s/{{NAME}}/$name/g" {} +
+git -C "$dir" init -q -b main
+echo "Created $dir. Fill in the {{…}} fields in AGENTS.md and README.md."

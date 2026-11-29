@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# dotcheck — checks for ~/.local/bin/public-scripts (rwxrob's ./check): run it before
+# committing the dotfiles. Fails (exit 1) on any problem.
+#   1. syntax: bash -n for shell scripts, py_compile for Python; shellcheck errors if installed
+#   2. every script is executable
+#   3. every script is documented in the vault (its name in backticks somewhere in ~/notes)
+#   dotcheck [-q]     -q: only print problems
+# Docs: ~/notes/00_inbox/public-scripts-index.md
+set -uo pipefail
+D="$HOME/.local/bin/public-scripts"; V="$HOME/notes"; quiet=${1:-}
+bad=0; problem() { echo "✗ $*"; bad=1; }
+docs=$(cd "$V" && grep -rhoE '`[A-Za-z0-9_.@-]+' --include='*.md' --exclude-dir=.git . 2>/dev/null | tr -d '`' | sort -u)
+for f in "$D"/*; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  n=$(basename "$f")
+  case "$n" in README.md|*.bak*|__pycache__|getoptions.sh) continue ;; esac   # getoptions.sh: sourced library
+  head -c2 "$f" | grep -q '#!' || { [[ "$n" == *.py || "$n" == *.sh ]] || continue; }
+  [ -x "$f" ] || problem "$n: not executable"
+  if head -1 "$f" | grep -qE 'python'; then
+    python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$f" 2>/dev/null || problem "$n: Python syntax error"
+  elif head -1 "$f" | grep -qE '(ba|z)?sh'; then
+    if head -1 "$f" | grep -q zsh; then zsh -n "$f" 2>/dev/null || problem "$n: zsh syntax error"
+    else bash -n "$f" 2>/dev/null || problem "$n: bash syntax error"
+      command -v shellcheck >/dev/null && { shellcheck -S error "$f" >/dev/null 2>&1 || problem "$n: shellcheck errors"; }
+    fi
+  fi
+  grep -qxF "$n" <<< "$docs" || problem "$n: not documented in the vault (no \`$n\` in ~/notes)"
+done
+[ $bad = 0 ] && [ "$quiet" != -q ] && echo "✓ dotcheck: all scripts pass"
+exit $bad
